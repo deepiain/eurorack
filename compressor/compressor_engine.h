@@ -188,7 +188,7 @@ class CompressorEngine {
   static float ScaleAttack(float n);      // 0..1 → 0.1..300ms → coefficient
   static float ScaleRelease(float n);     // 0..1 → 10..3000ms → coefficient
   static float ScaleInputGain(float n);   // 0..1 → -12..+12 dB → linear
-  static float ScaleOutputGain(float n);  // 0..1 → 0..+20 dB → linear
+  static float ScaleOutputGain(float n);  // 0..1 → -20..+20 dB → linear (unity at 0.5)
 
   // ---- Utility ----
   static inline float LinToDb(float lin) {
@@ -206,12 +206,14 @@ class CompressorEngine {
   }
 
   // Distressor Dist 2 — asymmetric half-wave shaper → even (2nd) harmonics.
-  // Positive half driven harder; negative half passes clean.
+  // Positive half driven then soft-clipped; negative half passes completely clean.
+  // The maximally asymmetric treatment is what generates strong 2nd harmonics.
   // Unity small-signal gain at any k. k in [0..1].
   static inline float ApplyEvenHarmonic(float x, float k) {
+    if (x <= 0.0f) return x;  // negative half untouched — maximises asymmetry
     float drive = k * 0.6f;
-    float y = (x > 0.0f) ? x * (1.0f + drive * x) : x;
-    return y / (1.0f + drive * __builtin_fabsf(y * y));
+    float y = x * (1.0f + drive * x);
+    return y / (1.0f + drive * y * y);
   }
 
   // Distressor Dist 3 — symmetric tanh soft-clip → odd (3rd) harmonics.

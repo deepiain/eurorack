@@ -200,6 +200,9 @@ static int g_boot_ticks = 3000;  // 3 seconds
 
 // Sequence: LED positions 0,1,2,3,2,1,0 repeated twice = 14 steps total.
 static const int8_t kBootSeq[14] = {0, 1, 2, 3, 2, 1, 0, 0, 1, 2, 3, 2, 1, 0};
+
+// ---------------------------------------------------------------------------
+// Default interrupt handlers (required by STM32 startup)
 // ---------------------------------------------------------------------------
 extern "C" {
   void NMI_Handler()         { }

@@ -294,10 +294,11 @@ void CompressorEngine::Process(
   }
 
   if (params.sc_mode == SC_CLOCK) {
-    float pump_db_l = LinToDb(ch_[0].pump_env + 1e-6f);
-    float pump_db_r = LinToDb(ch_[1].pump_env + 1e-6f);
-    det_db_l = ScaleThreshold(params.threshold) + pump_db_l * 0.5f;
-    det_db_r = ScaleThreshold(params.threshold) + pump_db_r * 0.5f;
+    // Treat the pump envelope as a synthetic kick at 0 dBFS that decays.
+    // det_db is the envelope level in dBFS; threshold controls pump depth —
+    // lower threshold = more gain reduction = deeper duck.
+    det_db_l = LinToDb(ch_[0].pump_env + 1e-10f);
+    det_db_r = LinToDb(ch_[1].pump_env + 1e-10f);
   }
 
   float gr_db_l = 0.0f, gr_db_r = 0.0f;
