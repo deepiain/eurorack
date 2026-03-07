@@ -139,23 +139,42 @@ float CompressorEngine::Gain1176(float det_db, const Parameters& p, int ch) {
 
 float CompressorEngine::GainOpto(float det_db, const Parameters& p, int ch) {
   float thresh = ScaleThreshold(p.threshold);
-  float att_ms = 10.0f * __builtin_powf(5.0f, p.attack);
-  float att = __builtin_expf(-1.0f / (att_ms * 0.001f * kSampleRate));
-
-  float rel_fast_ms = 40.0f  * __builtin_powf(10.0f, p.release);
-  float rel_slow_ms = 500.0f * __builtin_powf(10.0f, p.release);
-  float rf = __builtin_expf(-1.0f / (rel_fast_ms * 0.001f * kSampleRate));
-  float rs = __builtin_expf(-1.0f / (rel_slow_ms * 0.001f * kSampleRate));
-  float rel = rf + ch_[ch].opto_release * (rs - rf);
-
   float over = det_db - thresh;
   float gr = 0.0f;
+  float att, rel;
 
-  if (over > 0.0f) {
-    gr = SoftKnee(over, 5.0f) * (1.0f - 1.0f / ScaleRatio(p.ratio));
-    ch_[ch].opto_release += (1.0f - ch_[ch].opto_release) * 0.0001f;
+  if (p.alt_mode) {
+    // LA-3A character: FET-based optical, faster and more consistent than LA-2A.
+    // Single time constant release (no program-dependent blending).
+    // Attack: 1.5ms to ~23ms (vs LA-2A's 10ms to 50ms)
+    float att_ms = 1.5f * __builtin_powf(15.0f, p.attack);
+    att = __builtin_expf(-1.0f / (att_ms * 0.001f * kSampleRate));
+    // Release: 80ms to ~1.2s
+    float rel_ms = 80.0f * __builtin_powf(15.0f, p.release);
+    rel = __builtin_expf(-1.0f / (rel_ms * 0.001f * kSampleRate));
+
+    if (over > 0.0f) {
+      gr = SoftKnee(over, 4.0f) * (1.0f - 1.0f / ScaleRatio(p.ratio));
+    }
+    ch_[ch].opto_release = 0.0f;  // unused in LA-3A mode; clear to avoid stale state
   } else {
-    ch_[ch].opto_release *= 0.9999f;
+    // LA-2A character: photocell, slow attack, dual time constant release.
+    // Release blends between fast and slow as photocell warms up under sustained signal.
+    float att_ms = 10.0f * __builtin_powf(5.0f, p.attack);
+    att = __builtin_expf(-1.0f / (att_ms * 0.001f * kSampleRate));
+
+    float rel_fast_ms = 40.0f  * __builtin_powf(10.0f, p.release);
+    float rel_slow_ms = 500.0f * __builtin_powf(10.0f, p.release);
+    float rf = __builtin_expf(-1.0f / (rel_fast_ms * 0.001f * kSampleRate));
+    float rs = __builtin_expf(-1.0f / (rel_slow_ms * 0.001f * kSampleRate));
+    rel = rf + ch_[ch].opto_release * (rs - rf);
+
+    if (over > 0.0f) {
+      gr = SoftKnee(over, 5.0f) * (1.0f - 1.0f / ScaleRatio(p.ratio));
+      ch_[ch].opto_release += (1.0f - ch_[ch].opto_release) * 0.0001f;
+    } else {
+      ch_[ch].opto_release *= 0.9999f;
+    }
   }
 
   float target = -gr;
@@ -184,6 +203,18 @@ float CompressorEngine::GainDistressor(float det_db, const Parameters& p, int ch
   env = (target < env)
       ? att * env + (1.0f - att) * target
       : rel * env + (1.0f - rel) * target;
+
+  // Update harmonic saturation state: tracks normalised gain reduction (0..1).
+  // One block = 1ms at 32kHz/32-sample block.  Attack ~5ms, release ~200ms.
+  float gr_norm = (-env) / 20.0f;  // env is <= 0; 20dB = full scale
+  if (gr_norm < 0.0f) gr_norm = 0.0f;
+  if (gr_norm > 1.0f) gr_norm = 1.0f;
+  const float kSatAtt = 0.8187f;   // exp(-1/5)   — 5 block attack
+  const float kSatRel = 0.9950f;   // exp(-1/200) — 200 block release
+  float& sat = ch_[ch].dist_sat;
+  sat = (gr_norm > sat)
+      ? kSatAtt * sat + (1.0f - kSatAtt) * gr_norm
+      : kSatRel * sat + (1.0f - kSatRel) * gr_norm;
 
   return env;
 }
@@ -302,6 +333,25 @@ void CompressorEngine::Process(
     float gr = DbToLin(gr_db_r) * out_gain * vca_r;
     out_l[i] = buf_l[i] * gl;
     out_r[i] = buf_r[i] * gr;
+  }
+
+  // Distressor harmonic saturation — applied post-VCA, scales with gain reduction.
+  if (params.model == MODEL_DISTRESSOR && params.engaged) {
+    float sat_l = ch_[0].dist_sat;
+    float sat_r = ch_[1].dist_sat;
+    if (params.alt_mode) {
+      // Dist 3: 3rd harmonic (odd harmonics) — symmetric soft clip via tanh
+      for (int i = 0; i < kBlockSize; i++) {
+        out_l[i] = ApplyOddHarmonic(out_l[i], sat_l);
+        out_r[i] = ApplyOddHarmonic(out_r[i], sat_r);
+      }
+    } else {
+      // Dist 2: 2nd harmonic (even harmonics) — asymmetric half-wave shaper
+      for (int i = 0; i < kBlockSize; i++) {
+        out_l[i] = ApplyEvenHarmonic(out_l[i], sat_l);
+        out_r[i] = ApplyEvenHarmonic(out_r[i], sat_r);
+      }
+    }
   }
 
   float peak_in_l = 0.0f, peak_in_r = 0.0f;

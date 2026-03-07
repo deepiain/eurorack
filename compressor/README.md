@@ -13,7 +13,7 @@ The original Mutable bootloader is fully preserved.
 **Module:** Mutable Instruments Clouds  
 **MCU:** STM32F405RGT6 @ 168MHz  
 **Codec:** WM8731, 48kHz, stereo  
-**Flash:** 1MB (bootloader at 0x08000000, firmware at 0x08004000)
+**Flash:** 1MB (bootloader at 0x08000000, firmware at 0x08008000)
 
 ---
 
@@ -181,12 +181,12 @@ build/clouds_compressor.map   ← symbol map for debugging
 1. Hold the Clouds button while powering on → enters DFU mode
 2. Run:
 ```bash
-dfu-util -a 0 -s 0x08004000:leave -D build/clouds_compressor.bin
+dfu-util -a 0 -s 0x08008000:leave -D build/clouds_compressor.bin
 ```
 
 **Via ST-Link:**
 ```bash
-st-flash write build/clouds_compressor.bin 0x08004000
+st-flash write build/clouds_compressor.bin 0x08008000
 ```
 
 ---

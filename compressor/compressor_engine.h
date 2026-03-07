@@ -205,6 +205,22 @@ class CompressorEngine {
     return (x * x) / (4.0f * half_knee);
   }
 
+  // Distressor Dist 2 — asymmetric half-wave shaper → even (2nd) harmonics.
+  // Positive half driven harder; negative half passes clean.
+  // Unity small-signal gain at any k. k in [0..1].
+  static inline float ApplyEvenHarmonic(float x, float k) {
+    float drive = k * 0.6f;
+    float y = (x > 0.0f) ? x * (1.0f + drive * x) : x;
+    return y / (1.0f + drive * __builtin_fabsf(y * y));
+  }
+
+  // Distressor Dist 3 — symmetric tanh soft-clip → odd (3rd) harmonics.
+  // Unity small-signal gain preserved by dividing by drive. k in [0..1].
+  static inline float ApplyOddHarmonic(float x, float k) {
+    float drive = 1.0f + k * 3.0f;
+    return __builtin_tanhf(x * drive) / drive;
+  }
+
   DISALLOW_COPY_AND_ASSIGN(CompressorEngine);
 };
 
