@@ -193,8 +193,13 @@ void WriteLeds() {
   leds.Write();
 }
 
-// ---------------------------------------------------------------------------
-// Default interrupt handlers (required by STM32 startup)
+// Boot animation state — counts down from 3000 to 0 at 1kHz SysTick.
+// SysTick_Handler runs the chase animation while this is > 0, then falls
+// through to normal UI processing.
+static int g_boot_ticks = 3000;  // 3 seconds
+
+// Sequence: LED positions 0,1,2,3,2,1,0 repeated twice = 14 steps total.
+static const int8_t kBootSeq[14] = {0, 1, 2, 3, 2, 1, 0, 0, 1, 2, 3, 2, 1, 0};
 // ---------------------------------------------------------------------------
 extern "C" {
   void NMI_Handler()         { }
@@ -220,6 +225,51 @@ void SysTick_Handler() {
 
   // Read switches and debounce
   switches.Debounce();
+
+  // --- Boot LED animation (runs for first 3 seconds) ---
+  if (g_boot_ticks > 0) {
+    int elapsed = 3000 - g_boot_ticks;   // 0..2999
+
+    // Fractional position in the 14-step sequence (0.0 .. 14.0)
+    float fpos  = elapsed * 14.0f / 3000.0f;
+    int   step  = (int)fpos;
+    if (step > 13) step = 13;
+    float blend = fpos - (float)step;   // 0..1 within current step
+
+    // Color ramp: green (t=0) → orange (t=0.5) → red (t=1)
+    float t = elapsed / 2999.0f;
+    uint8_t cr, cg;
+    if (t < 0.5f) {
+      cr = (uint8_t)(t * 2.0f * 255.0f);
+      cg = (uint8_t)(255.0f - t * 2.0f * 90.0f);   // 255 → 165
+    } else {
+      cr = 255;
+      cg = (uint8_t)(165.0f * (1.0f - t) * 2.0f);  // 165 → 0
+    }
+
+    // Cross-fade brightness between current and next LED positions
+    int from_led = kBootSeq[step];
+    int to_led   = kBootSeq[(step < 13) ? step + 1 : 13];
+
+    for (int i = 0; i < 4; i++) leds.set_status(i, 0, 0);
+
+    if (from_led == to_led) {
+      // Same position (LED 0 double-step between sweeps): full brightness
+      leds.set_status(from_led, cr, cg);
+    } else {
+      leds.set_status(from_led,
+        (uint8_t)(cr * (1.0f - blend)),
+        (uint8_t)(cg * (1.0f - blend)));
+      leds.set_status(to_led,
+        (uint8_t)(cr * blend),
+        (uint8_t)(cg * blend));
+    }
+
+    leds.set_freeze(false);
+    leds.Write();
+    --g_boot_ticks;
+    return;
+  }
 
   // Map ADC channels to knobs and CVs
   // Knobs: position, density, size, pitch, blend, texture pots
